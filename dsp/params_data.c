@@ -70,7 +70,7 @@ static const char *const C_Q[] = { "ECO 1X", "HIGH 2X", "ULTRA 4X", "MAX 8X", "R
     [base + E_DIV] = C(nm " CLOCK DIV", C_DIV, DV_4_)
 
 const ks_param_t KS_PARAMS[KS_NPARAM] = {
-    MOD(1, C_MD1, C_PS1, 1.0f),
+    MOD(1, C_MD1, C_PS1, 0.0f),
     MOD(2, C_MD2, C_PS2, 0.0f),
     EG(P_FEG, "FILTER EG", 0.0f, 0.45f, 0.6f, 0.35f),
     EG(P_AEG, "AMP EG", 0.0f, 0.45f, 1.0f, 0.2f),
