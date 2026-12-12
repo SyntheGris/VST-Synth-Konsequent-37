@@ -8,6 +8,7 @@ Discord post follow.
 
 ## Unreleased
 
+## 0.10.5
 - MOD 1 now runs right away on a new patch: its MOD WHEEL knob (EDIT band, MOD 1 CONTROL) starts at 0 instead of 100%, so LFO 1 and MOD 1 AMT no longer stay silent without the mod wheel. Turn it up to put MOD 1 on the wheel. Saved presets keep their setting
 
 - Your own files (presets, settings) now live together in one main folder, Documents/swtdr34mz/<plugin>, instead of a folder per plugin directly in Documents. An existing folder moves in by itself on the first start. <!-- no-announce -->
