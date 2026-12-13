@@ -7,6 +7,7 @@ raises the version, renames "## Unreleased" to it, builds the downloads into the
 Discord post follow.
 
 ## Unreleased
+- HiDPI screens (Cubase on Windows at 150 % or 200 %): the window fits the screen, resize corner included <!-- no-announce -->
 
 ## 0.11.0
 - Filter rebuilt: a zero-delay ladder - cutoff and resonance now sweep smoothly with no stepping (also from DAW automation and MIDI CC), the resonance sits exactly on the cutoff's pitch and self-oscillates in tune at the top
