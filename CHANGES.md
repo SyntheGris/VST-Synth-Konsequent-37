@@ -7,6 +7,7 @@ raises the version, renames "## Unreleased" to it, builds the downloads into the
 Discord post follow.
 
 ## Unreleased
+- Fixed: old hover-tip texts could stay on screen over the panel after the tip faded out (Windows, e.g. Studio One) until the window was resized. <!-- no-announce -->
 
 ## 0.11.0
 - Filter rebuilt: a zero-delay ladder - cutoff and resonance now sweep smoothly with no stepping (also from DAW automation and MIDI CC), the resonance sits exactly on the cutoff's pitch and self-oscillates in tune at the top
