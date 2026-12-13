@@ -31,6 +31,11 @@ static inline float tanh_p(float x)      /* a close tanh (Pade 7/6, error < 1e-4
     float x2 = x * x;
     return x * (135135.0f + x2 * (17325.0f + x2 * (378.0f + x2))) / (135135.0f + x2 * (62370.0f + x2 * (3150.0f + x2 * 28.0f)));
 }
+static inline float logcosh(float x)     /* log(cosh x), the antiderivative of tanh (no overflow) */
+{
+    float a = fabsf(x);
+    return a + log1pf(expf(-2.0f * a)) - 0.69314718f;
+}
 static inline float blep(float t, float dt)   /* PolyBLEP: the step's correction at phase t */
 {
     if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
@@ -104,6 +109,7 @@ struct ks {
     float white;
     uint32_t seed;
     float y[4], ty[4], fbz;              /* the ladder */
+    float adu;                           /* MULTIDRIVE's last input (its antiderivative step) */
     float mixfb, fblp, dcx, dcy;
     hb_t hb[3];
     env_t fe, ae;
@@ -765,6 +771,9 @@ void ks_render(ks_t *k, float *L, float *R, int n)
         float pre = exp2f(drive * 3.6f);                       /* up to +22 dB into the ladder */
         float gd = 1.0f + drive * drive * 5.0f;
         float post = POSTK(drive, pre, gd);
+        /* the VCA's gain: applied inside the oversampled loop, so its ceiling (a soft limit) makes no aliasing */
+        float vel_a = 1.0f - P[EA(E_VEL)] * (1.0f - k->vels);
+        float amp = aenv * vel_a * clampf(1.0f + ms.vca, 0.0f, 2.0f);
         const float edge = 1.0f - expf(-2.0f * PI_F * 15000.0f * odt);   /* (the VCOs' edges, a hair rounded) */
         const float couple = 1.0f - expf(-2.0f * PI_F * 9.0f * odt);     /* (the mixer's coupling: squares sag a little) */
         float acc[MAXOS];
@@ -830,7 +839,7 @@ void ks_render(ks_t *k, float *L, float *R, int n)
             k->mxhp += (mx - k->mxhp) * couple; mx -= k->mxhp;
             /* the mixer's output stage: generous headroom, then a soft, slightly asymmetric limit (a little even
                harmonic warmth, and the analog compression that makes a driven bass sit) */
-            mx = (tanh_f(mx * 0.5f + 0.07f) - 0.0698860f) * 2.0f;
+            mx = (tanh_p(mx * 0.5f + 0.07f) - 0.0698860f) * 2.0f;
             k->fblp += (mx - k->fblp) * 0.35f;
             /* the ladder: four zero-delay one-pole stages, the feedback solved in the same sample (no detuning, no
                resonance that changes with the cutoff), the saturation at its input as in the transistor ladder */
@@ -851,20 +860,18 @@ void ks_render(ks_t *k, float *L, float *R, int n)
                 u = j == 0 ? tanh_p(y * 1.15f) / 1.15f : y;      /* (the first stage's transistors: a touch of their own warmth) */
             }
             float fo = st[slope] * 1.35f * (1.0f + 0.5f * res + 1.7f * res * res) * (slope == SL_6 ? 0.85f : 1.0f);
-            /* the OTA (soft, asymmetric) and the FET (harder, from the upper half) */
+            /* the OTA (soft, asymmetric) and, from the upper half, the FET pushing it harder: one tanh whose gain rises,
+               run with an antiderivative (ADAA) so even full drive makes almost no aliasing */
             float x = fo;
             if (drive > 0.0005f) {
-                float ota = tanh_p(x * gd + 0.15f * drive) - tanh_p(0.15f * drive);
-                float fet = ota;
-                if (drive > 0.45f) {
-                    float h = (drive - 0.45f) / 0.55f;
-                    float y = ota * (1.0f + h * 3.0f);
-                    float hard = y / sqrtf(sqrtf(1.0f + y * y * y * y));
-                    fet = ota + (hard - ota) * h;
-                }
-                x = fet * post;
-            }
-            acc[s] = x;
+                float h = drive > 0.45f ? (drive - 0.45f) / 0.55f : 0.0f;
+                float uu = x * gd * (1.0f + 3.0f * h) + 0.15f * drive, du = uu - k->adu;
+                float y = fabsf(du) > 1e-3f ? (logcosh(uu) - logcosh(k->adu)) / du : tanh_p(0.5f * (uu + k->adu));
+                k->adu = uu;
+                x = (y - tanh_p(0.15f * drive)) * post;
+            } else k->adu = 0.0f;
+            x *= amp * 1.15f;
+            acc[s] = tanh_p(x) / 1.15f;          /* (the VCA's own gentle ceiling, oversampled) */
         }
         /* down to the output rate */
         float o;
@@ -883,13 +890,8 @@ void ks_render(ks_t *k, float *L, float *R, int n)
         /* the DC the asymmetry leaves */
         float dc = o - k->dcx + 0.9995f * k->dcy;
         k->dcx = o; k->dcy = dc;
-        /* the VCA */
-        float vel_a = 1.0f - P[EA(E_VEL)] * (1.0f - k->vels);
-        float amp = aenv * vel_a * clampf(1.0f + ms.vca, 0.0f, 2.0f);
         float vol = P[P_VOLUME];
-        float vca = dc * amp * 1.15f;
-        vca = tanh_f(vca) / 1.15f;            /* (the VCA's own gentle ceiling) */
-        float out = vca * vol * vol * 1.6f;
+        float out = dc * vol * vol * 1.6f;
         fx_params_t fp;
         memset(&fp, 0, sizeof fp);
         fp.rv_on = k->p[P_RV_ON] > 0.5f; fp.rv_type = (int)k->p[P_RV_TYPE];
