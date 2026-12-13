@@ -7,14 +7,17 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
 #include "konsequent.h"
+#include "SwtdMidiLearn.h"
 #include "presets.h"
 #include "SwtdRemote.h"
 #include "HwLink.h"
 #include "HwLinkTable.h"
 
-class KsProcessor : public juce::AudioProcessor
+class KsProcessor : public juce::AudioProcessor, public swtd::MidiLearnHost
 {
 public:
+    swtd::MidiLearn midiLearn;                   /* the plugin's own MIDI learn (saved with the project) */
+    swtd::MidiLearn &getMidiLearn() override { return midiLearn; }
     KsProcessor();
     ~KsProcessor() override;
 
