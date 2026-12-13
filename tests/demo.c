@@ -244,13 +244,14 @@ int main(void)
                 ks_t *w = ks_new(SR);
                 ks_legacy_values(pass ? k2 : k, hv);
                 for (int i = 0; i < KS_NPARAM; i++) ks_param(w, i, hv[i]);
+                ks_param(w, P_RV_ON, 0);   /* (notes are what must end: a long reverb tail is the room, not a stuck note) */
                 double s2 = 0;
                 int total = SR / 10 + (pass ? 0 : SR / 10) + SR / 20 + SR * 12 + SR / 10;
                 for (int t = 0, step = 0; t < total; step++) {
                     if (step == 0) { int M = SR / 10; while (M > 0) { int m = M > 1024 ? 1024 : M; ks_render(w, hl, hr, m); M -= m; t += m; } continue; }
                     if (step == 1) { ks_note_on(w, 60, 0.8f); ks_note_on(w, 64, 0.8f); int M = SR / 10; while (M > 0) { int m = M > 1024 ? 1024 : M; ks_render(w, hl, hr, m); M -= m; t += m; } continue; }
                     if (step == 2) {
-                        if (!pass) { ks_legacy_values(k2, hv); for (int i = 0; i < KS_NPARAM; i++) ks_param(w, i, hv[i]); }
+                        if (!pass) { ks_legacy_values(k2, hv); for (int i = 0; i < KS_NPARAM; i++) ks_param(w, i, hv[i]); ks_param(w, P_RV_ON, 0); }
                         int M = SR / 20; while (M > 0) { int m = M > 1024 ? 1024 : M; ks_render(w, hl, hr, m); M -= m; t += m; }
                         ks_note_off(w, 60); ks_note_off(w, 64);
                         continue;
