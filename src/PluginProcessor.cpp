@@ -140,6 +140,9 @@ void KsProcessor::sendParams(bool all)
 /* ------------------------------------------------------------------------------------ MIDI --- */
 void KsProcessor::handleMidi(const juce::MidiMessage &m)
 {
+    /* a learned CC comes first (the fixed CCs below skip it); an MPE note's own CCs stay the note's */
+    if (midiLearn.handle(m, *this, false))
+        return;
     if (m.isNoteOn()) ks_note_on(engine, m.getNoteNumber(), m.getFloatVelocity());
     else if (m.isNoteOff()) ks_note_off(engine, m.getNoteNumber());
     else if (m.isPitchWheel()) ks_bend(engine, (float)(m.getPitchWheelValue() - 8192) / 8192.0f);
@@ -308,6 +311,7 @@ int KsProcessor::savePreset(const juce::String &name)
 void KsProcessor::getStateInformation(juce::MemoryBlock &dest)
 {
     auto state = apvts.copyState();
+    midiLearn.save(state, *this);
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     xml->setAttribute("program", program);
     xml->setAttribute("hostProgram", hostProgram);
@@ -342,7 +346,9 @@ void KsProcessor::setStateInformation(const void *data, int size)
         const juce::ScopedLock sl(stateLock);
         ks_seq_set(engine, (const ks_step_t *)blob.getData(), (int)(blob.getDataSize() / sizeof(ks_step_t)));
     }
-    apvts.replaceState(juce::ValueTree::fromXml(*xml));
+    auto mlState = juce::ValueTree::fromXml(*xml);
+    midiLearn.load(mlState, *this);
+    apvts.replaceState(mlState);
 }
 
 juce::AudioProcessorEditor *KsProcessor::createEditor() { return new KsEditor(*this); }
