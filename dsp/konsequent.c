@@ -155,6 +155,8 @@ void ks_param(ks_t *k, int p, float v)
 {
     if (p < 0 || p >= KS_NPARAM) return;
     v = clampf(v, 0.0f, ks_param_max(p));
+    /* a new REVERB SPACE starts empty: the old room's tail in the other structure rang on far too long */
+    if (p == P_RV_TYPE && k->fx && (int)v != (int)k->p[p]) fx_clear(k->fx);
     k->p[p] = v;
     if (KS_PARAMS[p].kind == PK_CHOICE || KS_PARAMS[p].kind == PK_SWITCH) k->ps[p] = v;
     if (p == P_QUALITY) set_os(k);
@@ -763,7 +765,7 @@ void ks_render(ks_t *k, float *L, float *R, int n)
         float g0 = k->gprev < 0.0f ? gT : k->gprev;
         k->gprev = gT;
         float res = clampf(k->fsm[1][1] + ms.res, 0, 1);
-        float kq = 4.15f * res * (1.35f - 0.35f * res);         /* (quick in the lower half; self-oscillates at the top) */
+        float kq = 4.3f * res * (1.35f - 0.35f * res);         /* (quick in the lower half; self-oscillates at the top) */
         int slope = (int)k->p[P_SLOPE];
         float drive = clampf(k->fsm[2][1] + ms.drive, 0, 1);
         /* MULTIDRIVE: it pushes the ladder's input (the filter itself starts to growl and squash, as a Moog does) and
@@ -845,7 +847,7 @@ void ks_render(ks_t *k, float *L, float *R, int n)
                resonance that changes with the cutoff), the saturation at its input as in the transistor ladder */
             float g = g0 + (gT - g0) * ((float)(s + 1) / (float)os);   /* (the coefficient glides over the sub-samples) */
             float G = g / (1.0f + g), a = 1.0f / (1.0f + g);
-            float xd = mx * 0.36f * pre;
+            float xd = mx * 0.36f * pre + 2e-5f * w;   /* (the circuit's own hiss: what starts the filter singing) */
             float G2 = G * G, G4 = G2 * G2;
             float Sg = G2 * G * a * k->y[0] + G2 * a * k->y[1] + G * a * k->y[2] + a * k->y[3];
             float xin = xd * (1.0f + kq * 0.22f);                /* (part of the input back: the low end resonance takes, partly restored) */
