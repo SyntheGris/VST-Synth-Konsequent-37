@@ -7,7 +7,9 @@ raises the version, renames "## Unreleased" to it, builds the downloads into the
 Discord post follow.
 
 ## Unreleased
-- [minor] Filter rebuilt: a zero-delay ladder - cutoff and resonance now sweep smoothly with no stepping (also from DAW automation and MIDI CC), the resonance sits exactly on the cutoff's pitch and self-oscillates in tune at the top
+
+## 0.11.0
+- Filter rebuilt: a zero-delay ladder - cutoff and resonance now sweep smoothly with no stepping (also from DAW automation and MIDI CC), the resonance sits exactly on the cutoff's pitch and self-oscillates in tune at the top
 - MULTIDRIVE now really drives: it pushes the ladder itself (the filter growls and squashes like the hardware) and then the OTA/FET stage, getting louder evenly instead of flattening out
 - Far less aliasing on high notes: MULTIDRIVE uses antiderivative anti-aliasing and the VCA's soft ceiling now runs oversampled (full drive at ULTRA 4X went from about -27 to -49 dB of alias noise); QUALITY starts at ULTRA 4X on a new instance (a mono synth: little CPU)
 
