@@ -7,6 +7,9 @@ raises the version, renames "## Unreleased" to it, builds the downloads into the
 Discord post follow.
 
 ## Unreleased
+- [minor] Filter rebuilt: a zero-delay ladder - cutoff and resonance now sweep smoothly with no stepping (also from DAW automation and MIDI CC), the resonance sits exactly on the cutoff's pitch and self-oscillates in tune at the top
+- MULTIDRIVE now really drives: it pushes the ladder itself (the filter growls and squashes like the hardware) and then the OTA/FET stage, getting louder evenly instead of flattening out
+- Cleaner saturation all through the filter and drive, and QUALITY starts at ULTRA 4X on a new instance (it is a mono synth, so it costs little CPU)
 
 ## 0.10.5
 - MOD 1 now runs right away on a new patch: its MOD WHEEL knob (EDIT band, MOD 1 CONTROL) starts at 0 instead of 100%, so LFO 1 and MOD 1 AMT no longer stay silent without the mod wheel. Turn it up to put MOD 1 on the wheel. Saved presets keep their setting

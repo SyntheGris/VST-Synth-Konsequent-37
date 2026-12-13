@@ -12,6 +12,10 @@
 #define PI_F 3.14159265f
 #define MAXOS 8
 #define NHELD 16
+#ifndef POSTK
+/* MULTIDRIVE's level: about +7 dB from 0 to full, rising evenly (measured against the raw stage) */
+#define POSTK(d, pre, gd) exp2f((d) * (-18.16f + (d) * (9.49f + (d) * 3.75f)) * 0.16610f)
+#endif
 
 /* ------------------------------------------------------------------ helpers --- */
 static inline float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
@@ -19,6 +23,13 @@ static inline float tanh_f(float x)      /* a cheap tanh (to +-1 by |x| = 3) */
 {
     x = clampf(x, -3.0f, 3.0f);
     return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
+}
+static inline float tanh_p(float x)      /* a close tanh (Pade 7/6, error < 1e-4 to |x| = 4.97, then exactly +-1) */
+{
+    if (x > 4.97f) return 1.0f;
+    if (x < -4.97f) return -1.0f;
+    float x2 = x * x;
+    return x * (135135.0f + x2 * (17325.0f + x2 * (378.0f + x2))) / (135135.0f + x2 * (62370.0f + x2 * (3150.0f + x2 * 28.0f)));
 }
 static inline float blep(float t, float dt)   /* PolyBLEP: the step's correction at phase t */
 {
@@ -73,6 +84,8 @@ struct ks {
     int os, quality, offline;
     float p[KS_NPARAM], ps[KS_NPARAM];   /* the parameters, and the knobs smoothed */
     float smooth, smoothSlow, wv[2];
+    float smoothF, fsm[3][2], gprev;     /* CUTOFF, RESONANCE, MULTIDRIVE: smoothed in two stages (block-rate and 7-bit
+                                            CC steps glide through), the ladder's coefficient from the last sample */
     /* the keys */
     int held[NHELD], nheld;              /* in the order played */
     float hvel[NHELD];
@@ -148,6 +161,9 @@ void ks_defaults(ks_t *k)
 {
     for (int i = 0; i < KS_NPARAM; i++) { k->p[i] = KS_PARAMS[i].def; k->ps[i] = k->p[i]; }
     k->wv[0] = k->p[P_O1_WAVE]; k->wv[1] = k->p[P_O2_WAVE];
+    k->fsm[0][0] = k->fsm[0][1] = k->p[P_CUTOFF];
+    k->fsm[1][0] = k->fsm[1][1] = k->p[P_RES];
+    k->fsm[2][0] = k->fsm[2][1] = k->p[P_DRIVE];
     set_os(k);
 }
 
@@ -178,6 +194,8 @@ void ks_set_rate(ks_t *k, float sr)
     set_os(k);
     k->smooth = 1.0f - expf(-1.0f / (0.004f * k->sr));
     k->smoothSlow = 1.0f - expf(-1.0f / (0.020f * k->sr));
+    k->smoothF = 1.0f - expf(-1.0f / (0.009f * k->sr));
+    k->gprev = -1.0f;
     k->velk = 1.0f - expf(-1.0f / (0.003f * k->sr));
     if (k->fx) fx_set_rate(k->fx, k->sr);
     ks_all_off(k);
@@ -353,7 +371,7 @@ void ks_all_off(ks_t *k)
     k->nheld = 0; k->nlatched = 0; k->gate = 0; k->arp_note = -1; k->arp_first = 0; k->arp_gate_on = 0;
     memset(k->sustained, 0, sizeof k->sustained);
     k->fe.stage = k->ae.stage = ST_IDLE; k->fe.lvl = k->ae.lvl = 0;
-    memset(k->y, 0, sizeof k->y); memset(k->ty, 0, sizeof k->ty);
+    memset(k->y, 0, sizeof k->y); memset(k->ty, 0, sizeof k->ty); k->gprev = -1.0f;
     k->fbz = k->mixfb = k->fblp = k->dcx = k->dcy = 0;
     memset(k->hb, 0, sizeof k->hb);
     k->o1lp = k->o2lp = k->mxhp = 0;
@@ -589,6 +607,14 @@ void ks_render(ks_t *k, float *L, float *R, int n)
             k->ps[p] = k->wv[o] += (k->p[p] - k->wv[o]) * k->smoothSlow;
         }
         const float *P = k->ps;
+        {   /* the filter's knobs: two smoothing stages of 9 ms - a host sends them once a block and a MIDI CC in 128
+               steps; this way a slow sweep is one smooth glide, no stairs */
+            static const int FP[3] = { P_CUTOFF, P_RES, P_DRIVE };
+            for (int j = 0; j < 3; j++) {
+                k->fsm[j][0] += (k->p[FP[j]] - k->fsm[j][0]) * k->smoothF;
+                k->fsm[j][1] += (k->fsm[j][0] - k->fsm[j][1]) * k->smoothF;
+            }
+        }
         /* the velocity: a legato note's new velocity glides in over a few ms (a step in the VCA's gain clicks) */
         k->vels += (k->vel - k->vels) * k->velk;
         /* the clock */
@@ -722,18 +748,23 @@ void ks_render(ks_t *k, float *L, float *R, int n)
         /* the filter's cutoff in octaves above 20 Hz */
         float vel_f = 1.0f - P[EF(E_VEL)] * (1.0f - k->vels);
         float ea = clampf(bip(P[P_EGAMT]) + ms.egamt * 2.0f, -1, 1);
-        float oct = P[P_CUTOFF] * 9.966f + (curve2(ea) * 0.6f + ea * 0.4f) * 9.0f * fenv * vel_f +
+        float oct = k->fsm[0][1] * 9.966f + (curve2(ea) * 0.6f + ea * 0.4f) * 9.0f * fenv * vel_f +
                     (k->c1 - 48.0f) / 12.0f * P[P_KBTRACK] * 2.0f + ms.cutoff;   /* (the key tracking follows the glide, as the hardware's CV does) */
         float hz = 20.0f * exp2f(clampf(oct, -1.0f, 10.2f));
         hz = clampf(hz, 8.0f, 0.42f * k->osr);
-        float wc = PI_F * hz * odt;
-        float g = wc / (1.0f + wc);                        /* (a one-pole's coefficient, prewarped enough) */
-        g = 1.0f - expf(-2.0f * wc);
-        float res = clampf(P[P_RES] + ms.res, 0, 1);
-        float kres = 1.45f * res;
+        /* the ladder's coefficient, prewarped (the cutoff and the resonance's pitch stay where the knob says, up to the top) */
+        float gT = tanf(PI_F * hz * odt);
+        float g0 = k->gprev < 0.0f ? gT : k->gprev;
+        k->gprev = gT;
+        float res = clampf(k->fsm[1][1] + ms.res, 0, 1);
+        float kq = 4.15f * res * (1.35f - 0.35f * res);         /* (quick in the lower half; self-oscillates at the top) */
         int slope = (int)k->p[P_SLOPE];
-        float drive = clampf(P[P_DRIVE] + ms.drive, 0, 1);
-
+        float drive = clampf(k->fsm[2][1] + ms.drive, 0, 1);
+        /* MULTIDRIVE: it pushes the ladder's input (the filter itself starts to growl and squash, as a Moog does) and
+           then the OTA/FET stage after it; the level rises a little with it, as on the hardware */
+        float pre = exp2f(drive * 3.6f);                       /* up to +22 dB into the ladder */
+        float gd = 1.0f + drive * drive * 5.0f;
+        float post = POSTK(drive, pre, gd);
         const float edge = 1.0f - expf(-2.0f * PI_F * 15000.0f * odt);   /* (the VCOs' edges, a hair rounded) */
         const float couple = 1.0f - expf(-2.0f * PI_F * 9.0f * odt);     /* (the mixer's coupling: squares sag a little) */
         float acc[MAXOS];
@@ -801,30 +832,37 @@ void ks_render(ks_t *k, float *L, float *R, int n)
                harmonic warmth, and the analog compression that makes a driven bass sit) */
             mx = (tanh_f(mx * 0.5f + 0.07f) - 0.0698860f) * 2.0f;
             k->fblp += (mx - k->fblp) * 0.35f;
-            /* the ladder: four stages, the feedback from the fourth, the output from the stage the slope picks */
-            float fb = 0.5f * (k->y[3] + k->fbz);
-            k->fbz = k->y[3];
-            float xin = mx * 0.36f;     /* (the ladder's input: warm when the mixer is pushed, not squashed) */
-            /* (part of the input back in the feedback: the low end the ladder loses to resonance, partly restored) */
-            float u = tanh_f(xin * (1.0f + 1.2f * kres) - 4.0f * kres * (fb - 0.22f * xin));
-            k->y[0] += g * (u - k->ty[0]); k->ty[0] = tanh_f(k->y[0]);
-            k->y[1] += g * (k->ty[0] - k->ty[1]); k->ty[1] = tanh_f(k->y[1]);
-            k->y[2] += g * (k->ty[1] - k->ty[2]); k->ty[2] = tanh_f(k->y[2]);
-            k->y[3] += g * (k->ty[2] - k->ty[3]); k->ty[3] = tanh_f(k->y[3]);
-            float fo = k->y[slope] * (1.0f + 0.55f * kres) * (slope == SL_6 ? 0.85f : 1.0f);
-            /* MULTIDRIVE: an OTA (soft, asymmetric) then a FET (harder) */
+            /* the ladder: four zero-delay one-pole stages, the feedback solved in the same sample (no detuning, no
+               resonance that changes with the cutoff), the saturation at its input as in the transistor ladder */
+            float g = g0 + (gT - g0) * ((float)(s + 1) / (float)os);   /* (the coefficient glides over the sub-samples) */
+            float G = g / (1.0f + g), a = 1.0f / (1.0f + g);
+            float xd = mx * 0.36f * pre;
+            float G2 = G * G, G4 = G2 * G2;
+            float Sg = G2 * G * a * k->y[0] + G2 * a * k->y[1] + G * a * k->y[2] + a * k->y[3];
+            float xin = xd * (1.0f + kq * 0.22f);                /* (part of the input back: the low end resonance takes, partly restored) */
+            float y4 = (G4 * xin + Sg) / (1.0f + kq * G4);
+            float u = tanh_p(xin - kq * y4);
+            float st[4];
+            for (int j = 0; j < 4; j++) {
+                float v = (u - k->y[j]) * G;
+                float y = v + k->y[j];
+                k->y[j] = y + v;
+                st[j] = y;
+                u = j == 0 ? tanh_p(y * 1.15f) / 1.15f : y;      /* (the first stage's transistors: a touch of their own warmth) */
+            }
+            float fo = st[slope] * 1.35f * (1.0f + 0.5f * res + 1.7f * res * res) * (slope == SL_6 ? 0.85f : 1.0f);
+            /* the OTA (soft, asymmetric) and the FET (harder, from the upper half) */
             float x = fo;
             if (drive > 0.0005f) {
-                float gd = 1.0f + drive * drive * 12.0f;
-                float ota = tanh_f(x * gd + 0.2f * drive) - tanh_f(0.2f * drive);
+                float ota = tanh_p(x * gd + 0.15f * drive) - tanh_p(0.15f * drive);
                 float fet = ota;
                 if (drive > 0.45f) {
                     float h = (drive - 0.45f) / 0.55f;
-                    float y = ota * (1.0f + h * 6.0f);
-                    float hard = y / powf(1.0f + powf(fabsf(y), 4.0f), 0.25f);
+                    float y = ota * (1.0f + h * 3.0f);
+                    float hard = y / sqrtf(sqrtf(1.0f + y * y * y * y));
                     fet = ota + (hard - ota) * h;
                 }
-                x = fet * powf(0.6f / tanh_f(0.6f * gd), 1.4f);     /* (about the level kept: a little drive warms, a lot growls) */
+                x = fet * post;
             }
             acc[s] = x;
         }
